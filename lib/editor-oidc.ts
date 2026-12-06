@@ -1,4 +1,5 @@
 import 'server-only';
+import {platformMode,platformPolicy} from './platform-policy';
 
 /**
  * Editor Keycloak OIDC BFF (AUTH-208).
@@ -61,6 +62,7 @@ export function editorOidcBreakGlass() {
 
 /** Routine EDITOR_PASSWORD login allowed only before cutover (or with break-glass). */
 export function localEditorPasswordAllowed() {
+  if(platformMode()==='enforce')return false;
   if (!editorOidcCutover()) return true;
   return editorOidcBreakGlass();
 }
@@ -167,6 +169,12 @@ async function verifiedIdToken(token:string, nonce:string) {
 }
 
 async function verifySignalGrant(cfg: NonNullable<ReturnType<typeof config>>, sub: string) {
+  if(platformMode()==='enforce'){
+    const policy=await platformPolicy(cfg.issuer,sub,'site_editor',process.env.PLATFORM_BOUND_PROJECT_ID||undefined);
+    if(policy&&policy.projects!==null&&(!process.env.PLATFORM_BOUND_PROJECT_ID||!policy.projects.includes(process.env.PLATFORM_BOUND_PROJECT_ID)))throw new Error('Редактор не привязан к разрешённому проекту');
+    return;
+  }
+  if(platformMode()==='shadow')await platformPolicy(cfg.issuer,sub,'site_editor',process.env.PLATFORM_BOUND_PROJECT_ID||undefined);
   const timestamp=String(Math.floor(Date.now()/1000));
   const message=[timestamp,'site_sv_editor',cfg.issuer,sub].join('\n');
   const signature=Buffer.from(await crypto.subtle.sign('HMAC',await key(cfg.gateKey),E.encode(message))).toString('hex');
@@ -197,7 +205,7 @@ export async function completeEditorOidc(code:string,state:string,sealed:string)
   const tokens=await res.json() as {id_token?:string};
   if(!tokens.id_token)throw new Error('Keycloak не вернул id_token');
   const sub=await verifiedIdToken(tokens.id_token,nonce);
-  if(!cfg.subjects.includes(sub)){
+  if(platformMode()!=='enforce'&&!cfg.subjects.includes(sub)){
     auditEditor('editor.oidc.deny_subject', {reason:'subject-not-allowlisted'});
     throw new Error('Доступ редактора не разрешён этому пользователю');
   }
@@ -214,7 +222,7 @@ export async function validEditorOidcSession(session:string|undefined) {
   const parts=session.split('.');
   if(parts.length!==3)return false;
   const [sub,expires,sig]=parts;
-  if(!cfg.subjects.includes(sub)||!Number.isFinite(Number(expires))||Number(expires)<=Date.now())return false;
+  if((platformMode()!=='enforce'&&!cfg.subjects.includes(sub))||!Number.isFinite(Number(expires))||Number(expires)<=Date.now())return false;
   if (!(await validSignature(cfg.secret,sub+'.'+expires,sig))) return false;
   // Enforce revocation on every protected editor request, not just at SSO login.
   // If SIGNAL is unavailable, SSO access fails closed.
