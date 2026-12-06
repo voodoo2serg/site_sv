@@ -1,4 +1,5 @@
 import 'server-only';
+import {platformMode} from './platform-policy';
 import {
   editorOidcCutover,
   editorOidcEnabled,
@@ -21,6 +22,7 @@ async function sitesOwnerId(){
 }
 export async function isEditor(claim=false){
  if(await validEditorOidcSession((await cookies()).get('editor_oidc_session')?.value))return true;
+ if(platformMode()==='enforce')return false;
  const h=await headers();const env=await runtime();const id=h.get('oai-authenticated-user-id');
  if(process.env.NODE_ENV==='development'&&process.env.EDITOR_PREVIEW==='true'&&/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(h.get('host')||''))return true;
  if(env.BUCKET&&id){
